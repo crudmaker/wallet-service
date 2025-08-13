@@ -1,0 +1,19 @@
+FROM gradle:8.14.3-jdk17-alpine AS build
+
+WORKDIR /app
+
+COPY build.gradle.kts settings.gradle.kts gradlew ./
+COPY gradle ./gradle
+
+RUN ./gradlew build --no-daemon --stacktrace || return 0
+COPY src ./src
+
+RUN ./gradlew build --no-daemon --stacktrace
+
+FROM openjdk:17-jdk-slim
+
+COPY --from=build /app/build/libs/*.jar /usr/local/lib/app.jar
+
+EXPOSE 8080
+
+ENTRYPOINT ["java", "-jar", "/usr/local/lib/app.jar"]
