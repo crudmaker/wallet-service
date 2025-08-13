@@ -1,3 +1,5 @@
 databaseChangeLog:
   - include:
       file: db/changelog/changeset/V001__wallet_initial.sql
+  - include:
+      file: db/changelog/changeset/V002__wallet_transactions.sql
