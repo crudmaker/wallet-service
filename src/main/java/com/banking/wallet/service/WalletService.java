@@ -33,7 +33,6 @@ public class WalletService {
                 .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", walletId)));
     }
 
-    // Этот метод-оркестратор больше не транзакционный
     public void performOperation(WalletOperationRequest request) {
         try {
             createInitialTransaction(request);
@@ -42,25 +41,21 @@ public class WalletService {
             return;
         }
 
-        // 2. Пытаемся выполнить основную логику.
         try {
-            Wallet updatedWallet = processWalletUpdate(request);
-            // 3. В случае успеха - обновляем статус на COMPLETED
-            updateTransactionStatus(request.transactionId(), updatedWallet, TransactionStatus.COMPLETED);
-        } catch (InsufficientFundsException | WalletNotFoundException e) {
-            // 4. В случае ожидаемой ошибки - обновляем статус на FAILED
-            log.error("FAILED_OPERATION: Transaction {} failed with error: {}", request.transactionId(), e.getMessage());
-            updateTransactionStatus(request.transactionId(), null, TransactionStatus.FAILED);
-            // И пробрасываем ошибку дальше, чтобы контроллер вернул правильный HTTP-статус
+            processWalletUpdate(request);
+            updateTransactionStatus(request.transactionId(), TransactionStatus.COMPLETED);
+        } catch (RuntimeException e) {
+            log.error("Transaction {} failed with error: {}", request.transactionId(), e.getMessage());
+            updateTransactionStatus(request.transactionId(), TransactionStatus.FAILED);
             throw e;
         }
     }
 
-    // Транзакция для создания "следа" операции
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void createInitialTransaction(WalletOperationRequest request) {
         WalletTransaction transaction = WalletTransaction.builder()
                 .transactionId(request.transactionId())
+                .walletId(request.walletId())
                 .operationType(request.operationType())
                 .amount(request.amount())
                 .status(TransactionStatus.PROCESSING)
@@ -68,30 +63,31 @@ public class WalletService {
         transactionRepository.save(transaction);
     }
 
-    // Основная бизнес-логика в своей транзакции
     @Transactional
-    public Wallet processWalletUpdate(WalletOperationRequest request) {
+    public void processWalletUpdate(WalletOperationRequest request) {
+        UUID walletId = request.walletId();
         Wallet wallet = walletRepository.findByIdForUpdate(request.walletId())
-                .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", request.walletId())));
-        BigDecimal oldBalance = wallet.getBalance();
+                .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", walletId)));
 
-        if (request.operationType() == OperationType.WITHDRAW && oldBalance.compareTo(request.amount()) < 0) {
-            throw new InsufficientFundsException(String.format("Insufficient funds for wallet %s", request.walletId()));
+        BigDecimal oldBalance = wallet.getBalance();
+        BigDecimal amount = request.amount();
+        OperationType operationType = request.operationType();
+
+        if (operationType == OperationType.WITHDRAW && oldBalance.compareTo(amount) < 0) {
+            throw new InsufficientFundsException(String.format("Insufficient funds for wallet %s", walletId));
         }
 
-        BigDecimal newBalance = request.operationType() == OperationType.DEPOSIT ?
-                oldBalance.add(request.amount()) : oldBalance.subtract(request.amount());
+        BigDecimal newBalance = operationType == OperationType.DEPOSIT ?
+                oldBalance.add(amount) : oldBalance.subtract(amount);
         wallet.setBalance(newBalance);
 
-        return walletRepository.save(wallet);
+        walletRepository.save(wallet);
     }
 
-    // Транзакция для обновления финального статуса
     @Transactional
-    public void updateTransactionStatus(UUID transactionId, Wallet wallet, TransactionStatus status) {
+    public void updateTransactionStatus(UUID transactionId, TransactionStatus status) {
         WalletTransaction transaction = transactionRepository.findById(transactionId)
-                .orElseThrow(() -> new IllegalStateException("Transaction not found for status update: " + transactionId));
-        transaction.setWallet(wallet);
+                .orElseThrow(() -> new IllegalStateException("Transaction not found for status update: %s".formatted(transactionId)));
         transaction.setStatus(status);
         transactionRepository.save(transaction);
     }

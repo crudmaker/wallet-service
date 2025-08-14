@@ -43,8 +43,11 @@ public class WalletTransaction {
     @EqualsAndHashCode.Include
     private UUID transactionId;
 
+    @Column(name = "wallet_id", nullable = false)
+    private UUID walletId;
+
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "wallet_id", nullable = false)
+    @JoinColumn(name = "wallet_id", insertable = false, updatable = false)
     @ToString.Exclude
     private Wallet wallet;
 
