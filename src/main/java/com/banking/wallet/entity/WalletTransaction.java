@@ -20,10 +20,11 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.ToString;
 import org.springframework.data.annotation.CreatedDate;
+import org.springframework.data.domain.Persistable;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Entity
@@ -36,7 +37,7 @@ import java.util.UUID;
 @Builder
 @ToString
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
-public class WalletTransaction {
+public class WalletTransaction implements Persistable<UUID> {
 
     @Id
     @Column(name = "transaction_id")
@@ -64,5 +65,15 @@ public class WalletTransaction {
 
     @CreatedDate
     @Column(name = "created_at", nullable = false, updatable = false)
-    private LocalDateTime createdAt;
+    private OffsetDateTime createdAt;
+
+    @Override
+    public UUID getId() {
+        return this.transactionId;
+    }
+
+    @Override
+    public boolean isNew() {
+        return this.createdAt == null;
+    }
 }

@@ -3,6 +3,7 @@ package com.banking.wallet.service;
 import com.banking.wallet.dto.WalletOperationRequest;
 import com.banking.wallet.entity.Wallet;
 import com.banking.wallet.entity.enums.TransactionStatus;
+import com.banking.wallet.exception.DuplicateRequestException;
 import com.banking.wallet.exception.WalletNotFoundException;
 import com.banking.wallet.repository.WalletRepository;
 import lombok.RequiredArgsConstructor;
@@ -37,7 +38,9 @@ public class WalletService {
             transactionService.createInitialTransaction(request, idempotencyKey);
         } catch (DataIntegrityViolationException e) {
             log.warn("Idempotency key {} already processed.", idempotencyKey);
-            return;
+            throw new DuplicateRequestException(
+                    String.format("Request with idempotency key %s has already been processed.", idempotencyKey)
+            );
         }
 
         try {
