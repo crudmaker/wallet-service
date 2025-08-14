@@ -32,9 +32,9 @@ public class WalletController {
         return ResponseEntity.ok().build();
     }
 
-    @GetMapping("/wallets/{walletId}")
-    public ResponseEntity<WalletBalanceResponse> getWalletById(@PathVariable UUID walletId) {
-        Wallet wallet = walletService.getWallet(walletId);
+    @GetMapping("/wallets/{walletUuid}")
+    public ResponseEntity<WalletBalanceResponse> getWalletById(@PathVariable UUID walletUuid) {
+        Wallet wallet = walletService.getWallet(walletUuid);
         return ResponseEntity.ok(WalletBalanceResponse.walletToDto(wallet));
     }
 }

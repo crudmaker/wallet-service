@@ -4,10 +4,10 @@ WORKDIR /app
 
 COPY build.gradle.kts settings.gradle.kts gradlew ./
 COPY gradle ./gradle
+RUN chmod +x gradlew
+RUN ./gradlew build --no-daemon --stacktrace -x test || true
 
-RUN ./gradlew build --no-daemon --stacktrace || return 0
 COPY src ./src
-
 RUN ./gradlew build --no-daemon --stacktrace
 
 FROM openjdk:17-jdk-slim
