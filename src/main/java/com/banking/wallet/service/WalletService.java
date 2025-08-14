@@ -1,6 +1,5 @@
 package com.banking.wallet.service;
 
-import com.banking.wallet.config.IdempotencyProperties;
 import com.banking.wallet.dto.WalletOperationRequest;
 import com.banking.wallet.entity.Wallet;
 import com.banking.wallet.entity.WalletTransaction;
@@ -13,14 +12,12 @@ import com.banking.wallet.repository.WalletRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.TimeUnit;
 
 @Service
 @Slf4j
@@ -29,17 +26,6 @@ public class WalletService {
 
     private final WalletRepository walletRepository;
     private final TransactionRepository transactionRepository;
-    private final RedisTemplate<String, String> redisTemplate;
-    private final IdempotencyProperties idempotencyProperties;
-
-    @Transactional
-    public Wallet createWallet() {
-        Wallet newWallet = new Wallet();
-        newWallet.setBalance(BigDecimal.ZERO);
-        Wallet savedWallet = walletRepository.save(newWallet);
-        log.info("New wallet created with id={}", savedWallet.getId());
-        return savedWallet;
-    }
 
     @Transactional(readOnly = true)
     public Wallet getWalletBalance(UUID walletId) {
@@ -47,75 +33,66 @@ public class WalletService {
                 .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", walletId)));
     }
 
+    // Этот метод-оркестратор больше не транзакционный
     public void performOperation(WalletOperationRequest request) {
-        final String idempotencyKey = idempotencyProperties.keyPrefix() + request.transactionId().toString();
-
-        if (redisTemplate.hasKey(idempotencyKey)) {
-            log.info("Idempotency key {} found in cache. Request is a duplicate.", request.transactionId());
+        try {
+            createInitialTransaction(request);
+        } catch (DataIntegrityViolationException e) {
+            log.warn("TransactionId {} already exists.", request.transactionId());
             return;
         }
 
-        Optional<WalletTransaction> dbTransaction = transactionRepository.findById(request.transactionId());
-        if (dbTransaction.isPresent()) {
-            redisTemplate.opsForValue().set(idempotencyKey, TransactionStatus.COMPLETED.name(),
-                                              idempotencyProperties.ttlHours(), TimeUnit.HOURS);
-            return;
+        // 2. Пытаемся выполнить основную логику.
+        try {
+            Wallet updatedWallet = processWalletUpdate(request);
+            // 3. В случае успеха - обновляем статус на COMPLETED
+            updateTransactionStatus(request.transactionId(), updatedWallet, TransactionStatus.COMPLETED);
+        } catch (InsufficientFundsException | WalletNotFoundException e) {
+            // 4. В случае ожидаемой ошибки - обновляем статус на FAILED
+            log.error("FAILED_OPERATION: Transaction {} failed with error: {}", request.transactionId(), e.getMessage());
+            updateTransactionStatus(request.transactionId(), null, TransactionStatus.FAILED);
+            // И пробрасываем ошибку дальше, чтобы контроллер вернул правильный HTTP-статус
+            throw e;
         }
-
-        executeNewTransaction(request);
-
-        redisTemplate.opsForValue().set(idempotencyKey, TransactionStatus.COMPLETED.name(),
-                                            idempotencyProperties.ttlHours(), TimeUnit.HOURS);
-        log.info("Idempotency key {} cached after successful transaction.", request.transactionId());
     }
 
-    @Transactional
-    public void executeNewTransaction(WalletOperationRequest request) {
-        WalletTransaction transaction = getWalletTransaction(request);
-
-        Wallet wallet = walletRepository.findByIdForUpdate(request.walletId())
-                .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", request.walletId())));
-
-        BigDecimal oldBalance = wallet.getBalance();
-
-        if (request.operationType() == OperationType.DEPOSIT) {
-            wallet.setBalance(oldBalance.add(request.amount()));
-            log.info("DEPOSIT: WalletId={}, Amount={}, OldBalance={}, NewBalance={}",
-                    wallet.getId(), request.amount(), oldBalance, wallet.getBalance());
-        } else {
-            if (oldBalance.compareTo(request.amount()) < 0) {
-                log.warn("WITHDRAW_FAIL (Insufficient Funds): WalletId={}, Requested={}, Available={}",
-                                                            wallet.getId(), request.amount(), oldBalance);
-                throw new InsufficientFundsException(
-                        String.format("Insufficient funds for wallet %s. Required: %s, Available: %s",
-                                                            wallet.getId(), request.amount(), oldBalance));
-            }
-            wallet.setBalance(oldBalance.subtract(request.amount()));
-            log.info("WITHDRAW: WalletId={}, Amount={}, OldBalance={}, NewBalance={}",
-                            wallet.getId(), request.amount(), oldBalance, wallet.getBalance());
-        }
-        walletRepository.save(wallet);
-
-        transaction.setWallet(wallet);
-        transaction.setStatus(TransactionStatus.COMPLETED);
-        transactionRepository.save(transaction);
-    }
-
-    private WalletTransaction getWalletTransaction(WalletOperationRequest request) {
-        log.info("Processing new transactionId {}", request.transactionId());
-
+    // Транзакция для создания "следа" операции
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void createInitialTransaction(WalletOperationRequest request) {
         WalletTransaction transaction = WalletTransaction.builder()
                 .transactionId(request.transactionId())
                 .operationType(request.operationType())
                 .amount(request.amount())
                 .status(TransactionStatus.PROCESSING)
                 .build();
-        try {
-            transactionRepository.save(transaction);
-        } catch (DataIntegrityViolationException e) {
-            log.warn("Another thread already created transaction {}. Halting execution.", request.transactionId());
-            throw new IllegalStateException("Duplicate transaction detected during race condition", e);
+        transactionRepository.save(transaction);
+    }
+
+    // Основная бизнес-логика в своей транзакции
+    @Transactional
+    public Wallet processWalletUpdate(WalletOperationRequest request) {
+        Wallet wallet = walletRepository.findByIdForUpdate(request.walletId())
+                .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", request.walletId())));
+        BigDecimal oldBalance = wallet.getBalance();
+
+        if (request.operationType() == OperationType.WITHDRAW && oldBalance.compareTo(request.amount()) < 0) {
+            throw new InsufficientFundsException(String.format("Insufficient funds for wallet %s", request.walletId()));
         }
-        return transaction;
+
+        BigDecimal newBalance = request.operationType() == OperationType.DEPOSIT ?
+                oldBalance.add(request.amount()) : oldBalance.subtract(request.amount());
+        wallet.setBalance(newBalance);
+
+        return walletRepository.save(wallet);
+    }
+
+    // Транзакция для обновления финального статуса
+    @Transactional
+    public void updateTransactionStatus(UUID transactionId, Wallet wallet, TransactionStatus status) {
+        WalletTransaction transaction = transactionRepository.findById(transactionId)
+                .orElseThrow(() -> new IllegalStateException("Transaction not found for status update: " + transactionId));
+        transaction.setWallet(wallet);
+        transaction.setStatus(status);
+        transactionRepository.save(transaction);
     }
 }
