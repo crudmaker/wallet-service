@@ -9,9 +9,6 @@ import java.util.UUID;
 public record WalletOperationRequest(
 
         @NotNull
-        UUID transactionId,
-
-        @NotNull
         UUID walletId,
 
         @NotNull

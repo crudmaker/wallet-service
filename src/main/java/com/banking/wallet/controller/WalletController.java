@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -24,14 +25,16 @@ public class WalletController {
     private final WalletService walletService;
 
     @PostMapping("/wallet")
-    public ResponseEntity<Void> performWalletOperation(@Valid @RequestBody WalletOperationRequest request) {
-        walletService.performOperation(request);
+    public ResponseEntity<Void> performWalletOperation(
+            @RequestHeader("Idempotency-Key") UUID idempotencyKey,
+            @Valid @RequestBody WalletOperationRequest request) {
+        walletService.performOperation(request, idempotencyKey);
         return ResponseEntity.ok().build();
     }
 
-    @GetMapping("/wallets/{WALLET_UUID}")
+    @GetMapping("/wallets/{walletId}")
     public ResponseEntity<WalletBalanceResponse> getWalletById(@PathVariable UUID walletId) {
-        Wallet wallet = walletService.getWalletBalance(walletId);
+        Wallet wallet = walletService.getWallet(walletId);
         return ResponseEntity.ok(WalletBalanceResponse.walletToDto(wallet));
     }
 }

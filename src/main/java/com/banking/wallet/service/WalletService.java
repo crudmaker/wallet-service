@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.UUID;
 
 @Service
@@ -28,39 +29,27 @@ public class WalletService {
     private final TransactionRepository transactionRepository;
 
     @Transactional(readOnly = true)
-    public Wallet getWalletBalance(UUID walletId) {
+    public Wallet getWallet(UUID walletId) {
         return walletRepository.findById(walletId)
                 .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", walletId)));
     }
 
-    public void performOperation(WalletOperationRequest request) {
+    public void performOperation(WalletOperationRequest request, UUID idempotencyKey) {
         try {
-            createInitialTransaction(request);
+            createInitialTransaction(request, idempotencyKey);
         } catch (DataIntegrityViolationException e) {
-            log.warn("TransactionId {} already exists.", request.transactionId());
+            log.warn("Idempotency key {} already processed.", idempotencyKey);
             return;
         }
 
         try {
             processWalletUpdate(request);
-            updateTransactionStatus(request.transactionId(), TransactionStatus.COMPLETED);
+            updateTransactionStatus(idempotencyKey, TransactionStatus.COMPLETED);
         } catch (RuntimeException e) {
-            log.error("Transaction {} failed with error: {}", request.transactionId(), e.getMessage());
-            updateTransactionStatus(request.transactionId(), TransactionStatus.FAILED);
+            log.error("Transaction {} failed with error: {}", idempotencyKey, e.getMessage());
+            updateTransactionStatus(idempotencyKey, TransactionStatus.FAILED);
             throw e;
         }
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void createInitialTransaction(WalletOperationRequest request) {
-        WalletTransaction transaction = WalletTransaction.builder()
-                .transactionId(request.transactionId())
-                .walletId(request.walletId())
-                .operationType(request.operationType())
-                .amount(request.amount())
-                .status(TransactionStatus.PROCESSING)
-                .build();
-        transactionRepository.save(transaction);
     }
 
     @Transactional
@@ -69,7 +58,7 @@ public class WalletService {
         Wallet wallet = walletRepository.findByIdForUpdate(request.walletId())
                 .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", walletId)));
 
-        BigDecimal oldBalance = wallet.getBalance();
+        BigDecimal oldBalance = wallet.getBalance().setScale(2, RoundingMode.UNNECESSARY);
         BigDecimal amount = request.amount();
         OperationType operationType = request.operationType();
 
@@ -87,8 +76,22 @@ public class WalletService {
     @Transactional
     public void updateTransactionStatus(UUID transactionId, TransactionStatus status) {
         WalletTransaction transaction = transactionRepository.findById(transactionId)
-                .orElseThrow(() -> new IllegalStateException("Transaction not found for status update: %s".formatted(transactionId)));
+                .orElseThrow(() -> new IllegalStateException(
+                        String.format("Transaction not found for status update: %s", transactionId)));
+
         transaction.setStatus(status);
+        transactionRepository.save(transaction);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void createInitialTransaction(WalletOperationRequest request, UUID idempotencyKey) {
+        WalletTransaction transaction = WalletTransaction.builder()
+                .transactionId(idempotencyKey)
+                .walletId(request.walletId())
+                .operationType(request.operationType())
+                .amount(request.amount())
+                .status(TransactionStatus.PROCESSING)
+                .build();
         transactionRepository.save(transaction);
     }
 }
