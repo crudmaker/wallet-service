@@ -25,11 +25,11 @@ public class WalletController {
     private final WalletService walletService;
 
     @PostMapping("/wallet")
-    public ResponseEntity<Void> performWalletOperation(
+    public ResponseEntity<WalletBalanceResponse> performWalletOperation(
             @RequestHeader("Idempotency-Key") UUID idempotencyKey,
             @Valid @RequestBody WalletOperationRequest request) {
-        walletService.performOperation(request, idempotencyKey);
-        return ResponseEntity.ok().build();
+        Wallet wallet = walletService.performOperation(request, idempotencyKey);
+        return ResponseEntity.ok(WalletBalanceResponse.walletToDto(wallet));
     }
 
     @GetMapping("/wallets/{walletUuid}")

@@ -26,7 +26,7 @@ public class TransactionService {
     private final TransactionRepository transactionRepository;
 
     @Transactional
-    public void processWalletUpdate(WalletOperationRequest request) {
+    public Wallet processWalletUpdate(WalletOperationRequest request) {
         UUID walletId = request.walletId();
         Wallet wallet = walletRepository.findByIdForUpdate(request.walletId())
                 .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", walletId)));
@@ -43,7 +43,7 @@ public class TransactionService {
                 oldBalance.add(amount) : oldBalance.subtract(amount);
         wallet.setBalance(newBalance);
 
-        walletRepository.save(wallet);
+        return walletRepository.save(wallet);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

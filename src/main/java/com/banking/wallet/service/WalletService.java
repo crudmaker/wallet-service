@@ -28,7 +28,7 @@ public class WalletService {
                 .orElseThrow(() -> new WalletNotFoundException(String.format("Wallet not found with id: %s", walletId)));
     }
 
-    public void performOperation(WalletOperationRequest request, UUID idempotencyKey) {
+    public Wallet performOperation(WalletOperationRequest request, UUID idempotencyKey) {
         if (!walletRepository.existsById(request.walletId())) {
             log.warn("Wallet with id={} not found.", request.walletId());
             throw new WalletNotFoundException(String.format("Wallet not found with id: %s", request.walletId()));
@@ -43,13 +43,16 @@ public class WalletService {
             );
         }
 
+        Wallet updatedWallet;
         try {
-            transactionService.processWalletUpdate(request);
+            updatedWallet = transactionService.processWalletUpdate(request);
             transactionService.updateTransactionStatus(idempotencyKey, TransactionStatus.COMPLETED);
         } catch (RuntimeException e) {
             log.error("Transaction {} failed with error: {}", idempotencyKey, e.getMessage());
             transactionService.updateTransactionStatus(idempotencyKey, TransactionStatus.FAILED);
             throw e;
         }
+
+        return updatedWallet;
     }
 }
