@@ -1,0 +1,1 @@
+TRUNCATE TABLE wallet_transactions, wallets RESTART IDENTITY;
