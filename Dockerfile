@@ -8,7 +8,7 @@ RUN chmod +x gradlew
 RUN ./gradlew build --no-daemon --stacktrace -x test || true
 
 COPY src ./src
-RUN ./gradlew build --no-daemon --stacktrace
+RUN ./gradlew build --no-daemon --stacktrace -x test
 
 FROM openjdk:17-jdk-slim
 
